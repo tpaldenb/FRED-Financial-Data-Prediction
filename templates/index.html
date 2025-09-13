@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Model Trainer</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 40px;
+      background-image: url("bg.jpg");
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+    }
+    h1 {
+      text-align: center;
+      color: white;
+    }
+    .container {
+      max-width: 800px;
+      margin: auto;
+      padding: 20px;
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+    }
+    label {
+      font-weight: bold;
+      display: block;
+      margin: 15px 0 5px;
+    }
+    select, input[type="file"], button {
+      width: 100%;
+      padding: 10px;
+      margin-bottom: 15px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+    }
+    button {
+      background: #007bff;
+      color: white;
+      border: none;
+      cursor: pointer;
+      font-size: 16px;
+    }
+    button:hover {
+      background: #0056b3;
+    }
+    #results {
+      margin-top: 20px;
+      padding: 15px;
+      background: #f0f0f0;
+      border-radius: 8px;
+    }
+    .success { color: green; font-weight: bold; }
+    .error { color: red; font-weight: bold; }
+    canvas { margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <h1>FRED Data Prediction</h1>
+  <div class="container" style="margin-bottom: 20px;">
+    <h3>Predict the Secured Overnight Financing Rate</h3>
+    <p>Predicting the Secured Overnight Financing Rate(SOFR) using data from Federal Reserve Bank of St. Louis(FRED)</p>
+    <p><br>The FRED data consists of:</p>
+    <p><strong>1. DFF – Federal Funds Effective Rate</strong></p>
+    <ul>
+      <li>The actual overnight rate banks charge each other for lending reserves.</li>
+      <li>Market-determined but guided by the Fed.</li>
+      <li>Key benchmark for U.S. short-term interest rates.</li>
+    </ul>
+    <p><strong>2. DFEDTARU – Federal Funds Target Range Upper Limit</strong></p>
+    <ul>
+      <li>Top of the Fed’s target range for the federal funds rate.</li>
+      <li>Set by the FOMC to guide monetary policy.</li>
+    </ul>
+    <p><strong>3. DFEDTARL – Federal Funds Target Range Lower Limit</strong></p>
+    <ul>
+      <li>Bottom of the Fed’s target range for the federal funds rate.</li>
+      <li>Helps define the band where DFF should stay.</li>
+    </ul>
+    <p><strong>4. IORB – Interest on Reserve Balances</strong></p>
+    <ul>
+      <li>The interest the Fed pays banks for reserves held at the Fed.</li>
+      <li>Acts as a floor for the DFF and helps steer it toward the target range.</li>
+    </ul>
+    <p><strong>5. SOFR – Secured Overnight Financing Rate</strong></p>
+    <ul>
+      <li>Overnight lending rate secured by Treasury collateral.</li>
+      <li>Market benchmark widely used in loans and derivatives; similar to DFF but collateralized.</li>
+    </ul>
+    <p><br>Data Source: </p>
+    <a href="https://fred.stlouisfed.org/graph/?g=1wm2q">FRED Federal Funds Data</a>
+  </div>
+  <div class="container">
+    <!-- Upload dataset -->
+    <form id="uploadForm">
+      <label for="file">Upload CSV (optional):</label>
+      <input type="file" id="file" name="file" accept=".csv">
+      <button type="submit">Upload & Preprocess</button>
+    </form>
+
+    <!-- Train model -->
+    <form id="trainForm">
+      <label for="model">Choose a Model:</label>
+      <select id="model" name="model">
+        <option value="Linear Regression">Linear Regression</option>
+        <option value="Polynomial Regression">Polynomial Regression</option>
+        <option value="Decision Tree">Decision Tree</option>
+        <option value="Random Forest">Random Forest</option>
+        <option value="XGBoost">XGBoost</option>
+        <option value="AdaBoost">AdaBoost</option>
+      </select>
+      <button type="submit">Train Model</button>
+    </form>
+
+    <div id="results"></div>
+    <canvas id="plot" width="600" height="400"></canvas>
+  </div>
+
+  <script>
+    let chart = null;
+
+    // Upload dataset
+    document.getElementById("uploadForm").addEventListener("submit", async function(e) {
+      e.preventDefault();
+      const formData = new FormData();
+      const fileInput = document.getElementById("file");
+      if (fileInput.files.length === 0) {
+        alert("Please select a CSV file first!");
+        return;
+      }
+      formData.append("file", fileInput.files[0]);
+
+      const res = await fetch("/upload", { method: "POST", body: formData });
+      const data = await res.json();
+      const resultsDiv = document.getElementById("results");
+      if (data.status === "success") {
+        resultsDiv.innerHTML = `<p class="success">${data.message}<br>
+          Columns: ${data.columns.join(", ")}<br>
+          Rows: ${data.rows}</p>`;
+      } else {
+        resultsDiv.innerHTML = `<p class="error">${data.message}</p>`;
+      }
+    });
+
+    // Train model
+    document.getElementById("trainForm").addEventListener("submit", async function(e) {
+      e.preventDefault();
+      const formData = new FormData();
+      formData.append("model", document.getElementById("model").value);
+
+      const res = await fetch("/train", { method: "POST", body: formData });
+      const data = await res.json();
+      const resultsDiv = document.getElementById("results");
+
+      if (data.status === "success") {
+        resultsDiv.innerHTML = `<p class="success">
+          ✅ Model: ${data.model}<br>
+          📉 RMSE: ${data.RMSE}<br>
+          📈 R²: ${data.R2}
+        </p>`;
+
+        // Plot predictions vs actual
+        const ctx = document.getElementById("plot").getContext("2d");
+        if (chart) chart.destroy();
+        chart = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels: data.actual.map((_, i) => i + 1),
+            datasets: [
+              {
+                label: "Actual",
+                data: data.actual,
+                borderColor: "blue",
+                fill: false,
+              },
+              {
+                label: "Predicted",
+                data: data.predicted,
+                borderColor: "red",
+                fill: false,
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            plugins: { legend: { position: "top" } },
+            scales: { x: { title: { display: true, text: "Samples" } },
+                      y: { title: { display: true, text: "Target" } } }
+          }
+        });
+      } else {
+        resultsDiv.innerHTML = `<p class="error">${data.message}</p>`;
+      }
+    });
+  </script>
+</body>
+</html>
